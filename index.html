@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>나의 플래너</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- 위쪽 메뉴 -->
+  <nav>
+    <button data-page="calendar">달력</button>
+    <button data-page="today">투데이</button>
+    <button data-page="todo">투두</button>
+    <button data-page="memo">메모</button>
+    <button data-page="timeblock">타임블록</button>
+    <button data-page="journal">일기</button>
+  </nav>
+
+  <!-- 페이지 6개 -->
+  <main>
+    <section id="calendar" class="page">
+      <!-- 제목 + 오늘 버튼 -->
+      <div class="cal-header">
+        <h2 id="calendar-title">📅 달력</h2>
+        <button id="calendar-today-button" class="cal-today-button">오늘</button>
+      </div>
+
+      <!-- 요일 줄 (스크롤해도 고정) -->
+      <div class="cal-weekdays">
+        <div>일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div>
+      </div>
+
+      <!-- 스크롤되는 영역 -->
+      <div id="calendar-scroll">
+        <div id="calendar-grid"></div>
+      </div>
+    </section>
+
+    <section id="today" class="page">
+      <h2>☀️ 투데이</h2>
+      <p>여기에 오늘의 요약이 들어갈 거예요.</p>
+    </section>
+
+    <section id="todo" class="page">
+      <h2>✅ 투두</h2>
+
+      <!-- 📋 할 일 -->
+      <h3 class="sub-title">📋 할 일 <small>(위에 있을수록 먼저!)</small></h3>
+      <form id="todo-form">
+        <input id="todo-input" type="text" placeholder="할 일을 입력하세요" autocomplete="off">
+        <button type="submit">추가</button>
+      </form>
+      <ul id="todo-list"></ul>
+
+      <!-- 구분선 -->
+      <hr class="divider">
+
+      <!-- 🔁 데일리 루틴 -->
+      <h3 class="sub-title">🔁 데일리 루틴</h3>
+      <p id="routine-progress-text">오늘 0 / 0 완료</p>
+      <div class="progress">
+        <div id="routine-progress-bar" class="progress-bar"></div>
+      </div>
+      <form id="routine-form">
+        <input id="routine-input" type="text" placeholder="매일 할 루틴 (예: 물 2L 마시기)" autocomplete="off">
+        <button type="submit">추가</button>
+      </form>
+      <ul id="routine-list"></ul>
+    </section>
+
+    <section id="memo" class="page">
+      <h2>📝 메모</h2>
+
+      <!-- 메모 쓰는 칸 -->
+      <form id="memo-form" class="memo-form">
+        <textarea id="memo-content" rows="4" placeholder="떠오르는 생각을 적어 보세요"></textarea>
+        <div class="memo-form-row">
+          <label class="memo-date-label">📅 날짜 <input id="memo-date" type="date"></label>
+          <span class="memo-hint">날짜를 비워 두면 상시 메모가 돼요</span>
+          <button type="button" id="memo-cancel" class="memo-cancel hidden">취소</button>
+          <button type="submit" id="memo-submit">저장</button>
+        </div>
+      </form>
+
+      <!-- 보기 필터 -->
+      <div class="memo-filters">
+        <button type="button" data-filter="all" class="active">전체</button>
+        <button type="button" data-filter="dated">날짜 메모</button>
+        <button type="button" data-filter="undated">상시 메모</button>
+      </div>
+
+      <!-- 메모 카드들이 그려질 자리 -->
+      <div id="memo-list" class="memo-list"></div>
+    </section>
+
+    <section id="timeblock" class="page">
+      <h2>⏰ 타임블록</h2>
+      <p>여기에 시간 블록이 들어갈 거예요.</p>
+    </section>
+
+    <section id="journal" class="page">
+      <h2>📔 일기</h2>
+
+      <!-- 날짜 고르기 -->
+      <div class="journal-date-bar">
+        <button type="button" id="journal-prev" class="journal-nav">‹</button>
+        <input id="journal-date" type="date">
+        <button type="button" id="journal-next" class="journal-nav">›</button>
+        <button type="button" id="journal-today" class="cal-today-button">오늘</button>
+      </div>
+
+      <!-- 일기 / 감사일기 바꾸기 -->
+      <div class="journal-tabs">
+        <button type="button" data-mode="diary" class="active">✍️ 일기</button>
+        <button type="button" data-mode="gratitude">🙏 감사일기</button>
+      </div>
+
+      <!-- ✍️ 일반 일기 -->
+      <div id="journal-diary" class="journal-panel">
+        <div class="mood-row">
+          <span>오늘의 기분</span>
+          <div id="mood-buttons">
+            <button type="button" data-mood="😄">😄</button>
+            <button type="button" data-mood="😊">😊</button>
+            <button type="button" data-mood="😐">😐</button>
+            <button type="button" data-mood="😢">😢</button>
+            <button type="button" data-mood="😠">😠</button>
+          </div>
+        </div>
+        <textarea id="journal-diary-text" rows="10" placeholder="오늘 하루는 어땠나요? 자유롭게 적어 보세요."></textarea>
+      </div>
+
+      <!-- 🙏 감사일기 -->
+      <div id="journal-gratitude" class="journal-panel hidden">
+        <p class="journal-guide">오늘 감사했던 일 세 가지를 적어 보세요.</p>
+        <label class="gratitude-item"><span>1</span><input type="text" class="gratitude-input" placeholder="예: 동료가 커피를 사 줬다"></label>
+        <label class="gratitude-item"><span>2</span><input type="text" class="gratitude-input" placeholder="예: 날씨가 맑았다"></label>
+        <label class="gratitude-item"><span>3</span><input type="text" class="gratitude-input" placeholder="예: 저녁이 맛있었다"></label>
+        <textarea id="journal-gratitude-note" rows="3" placeholder="감사일기를 쓰며 든 생각 (선택)"></textarea>
+      </div>
+
+      <!-- 저장 -->
+      <div class="journal-actions">
+        <span id="journal-saved" class="journal-saved"></span>
+        <button type="button" id="journal-save">저장</button>
+      </div>
+
+      <hr class="divider">
+
+      <!-- 지난 기록 -->
+      <h3 class="sub-title">📚 지난 기록</h3>
+      <ul id="journal-history" class="journal-history"></ul>
+    </section>
+  </main>
+
+  <!-- 📅 날짜 창 (달력에서 날짜를 누르면 열려요) -->
+  <div id="day-panel" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="day-panel-title">날짜</h3>
+        <button id="day-panel-close" class="modal-close">✕</button>
+      </div>
+
+      <!-- 🕐 일정 -->
+      <h4 class="panel-sub">🕐 일정 <small>시간이 정해진 약속</small></h4>
+      <ul id="day-event-list" class="panel-list"></ul>
+      <form id="day-event-form" class="panel-form">
+        <input id="day-event-time" type="time">
+        <input id="day-event-title" type="text" placeholder="일정 (예: 치과 예약)" autocomplete="off">
+        <button type="submit">추가</button>
+      </form>
+
+      <!-- ✅ 할 일 -->
+      <h4 class="panel-sub">✅ 할 일 <small>이 날 해야 하는 일</small></h4>
+      <ul id="day-task-list" class="panel-list"></ul>
+      <form id="day-task-form" class="panel-form">
+        <input id="day-task-title" type="text" placeholder="할 일 (예: 보고서 제출)" autocomplete="off">
+        <button type="submit">추가</button>
+      </form>
+
+      <!-- 📝 메모 -->
+      <h4 class="panel-sub">📝 메모 <small>이 날의 기록</small></h4>
+      <ul id="day-memo-list" class="panel-list"></ul>
+      <form id="day-memo-form" class="panel-form">
+        <input id="day-memo-content" type="text" placeholder="짧은 메모 (예: 오늘 회의 아이디어)" autocomplete="off">
+        <button type="submit">추가</button>
+      </form>
+
+      <!-- 📔 일기로 가기 -->
+      <button type="button" id="day-journal-button" class="panel-link-button">📔 이 날의 일기 쓰기</button>
+    </div>
+  </div>
+
+  <!-- 🧱 드래그 라이브러리 (인터넷에서 불러와요) -->
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15/Sortable.min.js"></script>
+
+  <!-- JavaScript 연결 (꼭 맨 아래에!) -->
+  <script src="script.js"></script>
+
+</body>
+</html>
