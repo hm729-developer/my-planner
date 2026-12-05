@@ -1903,3 +1903,407 @@ function startSupabase() {
 }
 
 startSupabase();
+
+
+// ===== 16. 서버 저장 / 동기화 (2-5에서 맨 아래에 추가) =====
+//
+//  📦 이렇게 동작해요
+//   - 기록은 지금처럼 브라우저 서랍(localStorage)에도 저장해요. (빠르고, 인터넷이 끊겨도 써져요)
+//   - 그리고 바뀐 장부는 1초 뒤에 Supabase 사물함에도 올려요.
+//   - 로그인할 때, 그리고 앱으로 다시 돌아올 때 사물함에서 최신 기록을 받아와요.
+//   - 그래서 컴퓨터에서 쓴 기록이 아이폰에도 보여요.
+
+const SYNC_TABLE = "planner_data";
+const SYNC_PENDING_KEY = "syncPending";   // 아직 사물함에 못 올린 장부 이름들 (새로고침해도 기억)
+
+let syncedUserId = null;   // 동기화를 마친 사람의 ID
+let syncPaused = false;    // 받아온 기록을 화면에 적용하는 동안은 "올리기"를 잠깐 멈춰요
+let syncBusy = false;      // 지금 받아오는 중인지
+let uploadTimer = null;
+let retryTimer = null;
+
+// ☁️ 메뉴 오른쪽에 저장 상태 표시 달기
+const syncStatus = document.createElement("span");
+syncStatus.className = "sync-status";
+document.querySelector("nav").insertBefore(syncStatus, settingsButton);
+
+function setSyncStatus(text, isError) {
+  syncStatus.textContent = text;
+  syncStatus.classList.toggle("error", !!isError);
+}
+
+// 📝 아직 못 올린 장부 목록 (서랍에 기억해 둬서, 새로고침하거나 인터넷이 끊겨도 나중에 올려요)
+function getPending() {
+  return load(SYNC_PENDING_KEY, []);
+}
+
+function setPending(list) {
+  localStorage.setItem(SYNC_PENDING_KEY, JSON.stringify(list));
+}
+
+// 🔗 연결하기: 서랍에 저장(save)할 때마다 "사물함에도 올릴 목록"에 넣기
+//    (위쪽 코드는 그대로 두고, save 기능을 감싸요)
+const originalSave = save;
+save = function (name, value) {
+  const before = localStorage.getItem(name);
+  originalSave(name, value);
+  if (syncPaused || !BACKUP_KEYS.includes(name)) return;
+  if (localStorage.getItem(name) === before) return;   // 내용이 그대로면 올리지 않기 (다른 기기 기록을 덮어쓰지 않게)
+
+  const pending = getPending();
+  if (!pending.includes(name)) {
+    pending.push(name);
+    setPending(pending);
+  }
+  scheduleUpload();
+};
+
+// ⏱️ 1초 기다렸다가 한꺼번에 올리기 (글자 하나 바꿀 때마다 올리지 않게)
+function scheduleUpload() {
+  if (!currentUser) return;
+  setSyncStatus("⏳ 저장 중...");
+  clearTimeout(uploadTimer);
+  uploadTimer = setTimeout(uploadPending, 1000);
+}
+
+// ⬆️ 못 올린 장부들을 사물함에 올리기
+async function uploadPending() {
+  if (!sbClient || !currentUser) return false;
+  const pending = getPending();
+  if (pending.length === 0) {
+    setSyncStatus("☁️ 저장됨");
+    return true;
+  }
+
+  const now = new Date().toISOString();
+  const rows = pending.map(function (key) {
+    return {
+      user_id: currentUser.id,
+      key: key,
+      value: JSON.parse(localStorage.getItem(key)),   // 서랍에 있는 내용 그대로
+      updated_at: now
+    };
+  });
+
+  const result = await sbClient.from(SYNC_TABLE).upsert(rows, { onConflict: "user_id,key" });
+
+  if (result.error) {
+    // 실패하면 (예: 인터넷 끊김) 10초 뒤에 다시 시도
+    setSyncStatus("⚠️ 저장 실패 · 다시 시도할게요", true);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(uploadPending, 10000);
+    return false;
+  }
+
+  // 올리는 동안 또 바뀐 게 없으면 목록 비우기
+  const stillPending = getPending().filter(function (key) { return !pending.includes(key); });
+  setPending(stillPending);
+  if (stillPending.length > 0) {
+    scheduleUpload();
+  } else {
+    setSyncStatus("☁️ 저장됨");
+  }
+  return true;
+}
+
+// 📥 사물함에서 받아온 기록을 서랍과 화면에 적용하기
+function applyServerRows(rows) {
+  syncPaused = true;
+
+  // 사물함에 있는 장부는 서랍에 넣고, 없는 장부는 서랍에서도 지우기
+  const serverKeys = rows.map(function (row) { return row.key; });
+  rows.forEach(function (row) {
+    if (BACKUP_KEYS.includes(row.key)) originalSave(row.key, row.value);
+  });
+  BACKUP_KEYS.forEach(function (key) {
+    if (!serverKeys.includes(key)) localStorage.removeItem(key);
+  });
+
+  // 장부를 서랍에서 다시 꺼내서
+  tasks = load("tasks", []);
+  events = load("events", []);
+  routines = load("routines", []);
+  routineChecks = load("routineChecks", {});
+  memos = load("memos", []);
+  journals = load("journals", {});
+  timeblocks = load("timeblocks", {});
+
+  // 모든 화면 다시 그리기
+  refreshAll();
+  tbRenderGrid();
+  loadJournalForm();
+
+  syncPaused = false;
+}
+
+// 일기를 쓰다가 저장 안 한 내용이 있는지 (있으면 받아오기를 잠깐 미뤄요)
+function journalHasUnsavedChanges() {
+  const entry = journals[journalDate] || { diary: "", mood: "", gratitude: ["", "", ""], gratitudeNote: "" };
+  const typedGratitude = Array.from(gratitudeInputs).map(function (input) { return input.value.trim(); });
+  return journalDiaryText.value.trim() !== entry.diary ||
+    selectedMood !== entry.mood ||
+    journalGratitudeNote.value.trim() !== entry.gratitudeNote ||
+    typedGratitude.some(function (g, i) { return g !== (entry.gratitude[i] || ""); });
+}
+
+// 🔄 동기화: ① 못 올린 것 먼저 올리고 → ② 사물함에서 최신 기록 받아오기
+async function syncNow(isFirstTime) {
+  if (!sbClient || !currentUser || syncBusy) return;
+  if (!isFirstTime && journalHasUnsavedChanges()) return;   // 일기 쓰는 중이면 다음에
+
+  syncBusy = true;
+  setSyncStatus("🔄 불러오는 중...");
+
+  // ① 이 기기에서 아직 못 올린 게 있으면 먼저 올리기
+  const uploaded = await uploadPending();
+  if (!uploaded) {
+    syncBusy = false;
+    return;
+  }
+
+  // ② 사물함에서 내 기록 전부 받아오기 (RLS 덕분에 내 것만 와요)
+  const result = await sbClient.from(SYNC_TABLE).select("key, value");
+  if (result.error) {
+    setSyncStatus("⚠️ 불러오기 실패", true);
+    syncBusy = false;
+    return;
+  }
+
+  const rows = result.data || [];
+
+  if (rows.length === 0 && isFirstTime) {
+    // 🆕 사물함이 비어 있으면 = 처음 쓰는 거예요 → 이 기기의 기록을 사물함으로 옮기기
+    const localKeys = BACKUP_KEYS.filter(function (key) { return localStorage.getItem(key) !== null; });
+    setPending(localKeys);
+    await uploadPending();
+  } else {
+    applyServerRows(rows);
+    setSyncStatus("☁️ 저장됨");
+  }
+
+  syncBusy = false;
+}
+
+// 👤 로그인 / 로그아웃할 때
+async function onUserChanged(user) {
+  if (user && user.id !== syncedUserId) {
+    // 로그인했어요 → 동기화 시작
+    syncedUserId = user.id;
+    await syncNow(true);
+  } else if (!user && syncedUserId) {
+    // 로그아웃했어요 → 다음 사람이 내 기록을 못 보게 이 기기의 서랍 비우기
+    //   (기록은 사물함에 안전하게 있어요. 다시 로그인하면 돌아와요)
+    syncedUserId = null;
+    BACKUP_KEYS.forEach(function (key) { localStorage.removeItem(key); });
+    localStorage.removeItem(SYNC_PENDING_KEY);
+    location.reload();
+  }
+}
+
+// 🔗 연결하기: 로그인 상태가 바뀔 때(applyUser)마다 동기화도 같이
+const originalApplyUser = applyUser;
+applyUser = function (user) {
+  originalApplyUser(user);
+  onUserChanged(user);
+};
+
+// 🚪 로그아웃 전에 못 올린 기록이 있으면 먼저 올리기
+const oldLogoutButton = document.getElementById("logout-button");
+const newLogoutButton = oldLogoutButton.cloneNode(true);   // 예전 동작을 떼어 내고 새로 달기
+oldLogoutButton.replaceWith(newLogoutButton);
+newLogoutButton.addEventListener("click", async function () {
+  if (!sbClient) return;
+  const uploaded = await uploadPending();
+  if (!uploaded) {
+    const ok = confirm("아직 서버에 저장 못 한 기록이 있어요. 그래도 로그아웃할까요? (이 기기의 저장 안 된 기록은 사라져요)");
+    if (!ok) return;
+  }
+  closeSettings();
+  await sbClient.auth.signOut();
+});
+
+// 🗑️ "모든 기록 지우기"는 이제 사물함 기록도 같이 지워요
+const oldResetButton = document.getElementById("backup-reset");
+const newResetButton = oldResetButton.cloneNode(true);
+oldResetButton.replaceWith(newResetButton);
+newResetButton.closest(".settings-section").querySelector("p").textContent =
+  "이 계정의 모든 기록을 지우고 처음 상태로 돌아가요. 서버에 저장된 기록도 지워져서 되돌릴 수 없어요.";
+newResetButton.addEventListener("click", async function () {
+  const ok = confirm("정말 모든 기록을 지울까요? 컴퓨터와 아이폰 모두에서 사라지고, 되돌릴 수 없어요.");
+  if (!ok) return;
+
+  if (sbClient && currentUser) {
+    const result = await sbClient.from(SYNC_TABLE).delete().eq("user_id", currentUser.id);
+    if (result.error) {
+      settingsMessage.textContent = "⚠️ 서버 기록을 지우지 못했어요. 인터넷 연결을 확인해 주세요.";
+      return;
+    }
+  }
+  BACKUP_KEYS.forEach(function (key) { localStorage.removeItem(key); });
+  localStorage.removeItem(SYNC_PENDING_KEY);
+  location.reload();
+});
+
+// 📱 다른 앱이나 탭에 갔다가 돌아오면 최신 기록 받아오기 (다른 기기에서 바꾼 내용 반영)
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "visible") syncNow(false);
+});
+
+// 켜 둔 채로 있을 때도 2분마다 한 번씩 받아오기
+setInterval(function () {
+  if (document.visibilityState === "visible") syncNow(false);
+}, 2 * 60 * 1000);
+
+// 인터넷이 다시 연결되면 못 올린 것 올리기
+window.addEventListener("online", uploadPending);
+
+
+// ===== 17. 인터넷 연결 안내 띠 (맨 아래에 추가) =====
+
+// 🏗️ 메뉴 바로 아래에 안내 띠 만들기 (평소엔 숨겨 둬요)
+const netBanner = document.createElement("div");
+netBanner.className = "net-banner hidden";
+document.querySelector("nav").after(netBanner);
+
+// 메뉴 높이만큼 아래에 붙어 있게 (스크롤해도 메뉴 밑에 계속 보여요)
+function placeNetBanner() {
+  netBanner.style.top = document.querySelector("nav").offsetHeight + "px";
+}
+placeNetBanner();
+window.addEventListener("resize", placeNetBanner);
+
+let netBannerKind = null;   // 지금 보이는 안내: "offline" / "error" / "ok" / null
+let netBannerTimer = null;
+
+function showNetBanner(kind, text) {
+  clearTimeout(netBannerTimer);
+  netBannerKind = kind;
+  netBanner.className = "net-banner " + kind;
+  netBanner.textContent = text;
+  placeNetBanner();
+}
+
+function hideNetBanner() {
+  clearTimeout(netBannerTimer);
+  netBannerKind = null;
+  netBanner.className = "net-banner hidden";
+}
+
+// 🔎 지금 상황에 맞는 안내 고르기
+function updateNetBanner() {
+  if (!navigator.onLine) {
+    showNetBanner("offline", "📴 인터넷이 끊겼어요. 지금 쓰는 기록은 이 기기에 보관했다가, 연결되면 자동으로 저장할게요.");
+  } else if (syncStatus.classList.contains("error")) {
+    showNetBanner("error", "⚠️ 서버에 저장하지 못했어요. 잠시 후 자동으로 다시 시도할게요.");
+  } else if (netBannerKind === "offline" || netBannerKind === "error") {
+    if (syncStatus.textContent.includes("저장됨")) {
+      // 문제가 해결됐으면 초록 안내를 3초 보여 주고 숨기기
+      showNetBanner("ok", "✅ 다시 연결됐어요. 기록을 모두 저장했어요.");
+      netBannerTimer = setTimeout(hideNetBanner, 3000);
+    }
+  }
+}
+
+// 🔗 연결하기: 저장 상태 표시가 바뀔 때마다 안내 띠도 같이 맞추기
+const originalSetSyncStatus = setSyncStatus;
+setSyncStatus = function (text, isError) {
+  originalSetSyncStatus(text, isError);
+  updateNetBanner();
+};
+
+// 인터넷이 끊기거나 다시 연결될 때
+window.addEventListener("offline", updateNetBanner);
+window.addEventListener("online", updateNetBanner);
+
+// 처음 열 때도 한 번 확인
+updateNetBanner();
+
+
+// ===== 18. 홈 화면 앱 + 오프라인으로 열기 (2-6에서 맨 아래에 추가) =====
+
+// 📱 "앱처럼" 보이게 하는 표시들을 <head>에 달기
+//    (HTML 파일을 안 고치려고, 여기서 직접 달아요)
+function addToHead(tag, attributes) {
+  const element = document.createElement(tag);
+  Object.keys(attributes).forEach(function (name) {
+    element.setAttribute(name, attributes[name]);
+  });
+  document.head.appendChild(element);
+}
+
+addToHead("link", { rel: "manifest", href: "manifest.json" });                    // 앱 이름, 아이콘 정보
+addToHead("link", { rel: "apple-touch-icon", href: "apple-touch-icon.png" });     // 아이폰 홈 화면 아이콘
+addToHead("meta", { name: "apple-mobile-web-app-capable", content: "yes" });      // 주소창 없이 열기
+addToHead("meta", { name: "mobile-web-app-capable", content: "yes" });
+addToHead("meta", { name: "apple-mobile-web-app-title", content: "플래너" });      // 홈 화면 아이콘 아래 이름
+addToHead("meta", { name: "apple-mobile-web-app-status-bar-style", content: "default" });
+addToHead("meta", { name: "theme-color", content: "#ffffff" });
+
+// 아이폰 맨 위(노치) 영역까지 화면 쓰기
+viewportMeta.content = "width=device-width, initial-scale=1, viewport-fit=cover";
+
+
+// 🧰 서비스 워커 등록 (인터넷 없이도 앱이 열리게 해 주는 도우미)
+//    내 컴퓨터에서 파일로 열 때(file://)는 작동하지 않아요. 인터넷 주소에서만 켜져요.
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  navigator.serviceWorker.register("sw.js").catch(function () {
+    // 등록이 안 돼도 앱은 평소처럼 작동해요
+  });
+}
+
+
+// 📴 인터넷 없이 열었을 때: 로그인 화면 대신 이 기기에 있는 기록으로 바로 쓰기
+//    (로그아웃하면 기기의 기록을 비우니, 남의 기록이 보일 일은 없어요)
+function hasLocalRecords() {
+  return BACKUP_KEYS.some(function (key) { return localStorage.getItem(key) !== null; });
+}
+
+function useOfflineMode() {
+  hideLoginScreen();
+  updateNetBanner();
+}
+
+// 로그인 정보를 확인 못 했을 때(오프라인), 기록이 있으면 로그인 화면 건너뛰기
+const applyUserBeforeOffline = applyUser;
+applyUser = function (user) {
+  if (!user && !navigator.onLine && hasLocalRecords()) {
+    useOfflineMode();
+    return;
+  }
+  applyUserBeforeOffline(user);
+};
+
+// 로그인 도구를 못 불러왔을 때(오프라인)도 마찬가지
+const showLoginProblemBeforeOffline = showLoginProblem;
+showLoginProblem = function (message) {
+  if (!navigator.onLine && hasLocalRecords()) {
+    useOfflineMode();
+    return;
+  }
+  showLoginProblemBeforeOffline(message);
+};
+
+// 인터넷이 다시 연결되면, 로그인 확인하고 동기화 다시 시작
+window.addEventListener("online", async function () {
+  if (currentUser) return;
+  if (!sbClient) {
+    location.reload();   // 로그인 도구부터 다시 불러오기
+    return;
+  }
+  const result = await sbClient.auth.getSession();
+  applyUser(result.data.session ? result.data.session.user : null);
+});
+
+
+// ⚙️ 설정 창에 "홈 화면에 추가하는 방법" 안내 넣기
+const installSection = document.createElement("div");
+installSection.className = "settings-section";
+installSection.innerHTML = `
+  <h4>📱 아이폰 홈 화면에 추가하기</h4>
+  <ol class="install-steps">
+    <li>아이폰 <b>Safari</b>로 플래너 주소를 열어요.</li>
+    <li>아래쪽 <b>공유 버튼</b>(네모에 위쪽 화살표 ⬆️)을 눌러요.</li>
+    <li><b>홈 화면에 추가</b>를 누르고, 오른쪽 위 <b>추가</b>를 눌러요.</li>
+  </ol>
+`;
+settingsBox.insertBefore(installSection, settingsBox.querySelector("#settings-message"));

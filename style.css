@@ -1640,3 +1640,84 @@ nav .settings-button {
   font-weight: bold;
   word-break: break-all;
 }
+/* ===== 2-5 서버 저장 ===== */
+
+/* 메뉴 오른쪽의 저장 상태 표시 */
+.sync-status {
+  margin-left: auto;
+  align-self: center;
+  flex: none;
+  font-size: 12px;
+  color: #888888;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.sync-status.error {
+  color: #d33333;
+}
+
+/* 저장 상태가 왼쪽 여백을 가져가니, 설정 버튼은 바로 옆에 붙이기 */
+nav .sync-status + .settings-button {
+  margin-left: 0;
+}
+
+@media (max-width: 600px) {
+  .sync-status {
+    font-size: 11px;
+  }
+}
+/* ===== 인터넷 연결 안내 띠 ===== */
+.net-banner {
+  position: sticky;
+  z-index: 9;
+  padding: 10px 16px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* 📴 인터넷 끊김 (주황) */
+.net-banner.offline {
+  background-color: #fff4e5;
+  color: #8a4b00;
+  border-bottom: 1px solid #ffd9a8;
+}
+
+/* ⚠️ 저장 실패 (빨강) */
+.net-banner.error {
+  background-color: #fde8e8;
+  color: #b42318;
+  border-bottom: 1px solid #f6c4c4;
+}
+
+/* ✅ 다시 연결됨 (초록) */
+.net-banner.ok {
+  background-color: #e8f7ee;
+  color: #1e7a3c;
+  border-bottom: 1px solid #bfe6cd;
+}
+
+@media (max-width: 600px) {
+  .net-banner {
+    font-size: 13px;
+    padding: 8px 12px;
+  }
+}
+/* ===== 2-6 홈 화면 앱 ===== */
+
+/* 아이폰 홈 화면 앱으로 열었을 때, 맨 위 시계/배터리 영역만큼 메뉴를 아래로 */
+@media (display-mode: standalone) {
+  nav {
+    padding-top: calc(8px + env(safe-area-inset-top));
+  }
+}
+
+/* 설정 창: 설치 안내 */
+.install-steps {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: #555555;
+  line-height: 1.8;
+}
