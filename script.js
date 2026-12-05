@@ -2820,3 +2820,186 @@ appleRefreshButton.addEventListener("click", function () {
 
 // 📂 지금 바로 한 번 맞추기
 fillAppleTargetOptions();
+
+
+// ===== 23. 아이폰 일정 고치기 + 끝나는 시간 (맨 아래에 추가) =====
+
+// ⏰ 아이폰에 새로 넣을 때 "끝나는 시간" 칸 (아이폰 캘린더를 골랐을 때만 보여요)
+const appleNewEndLabel = document.createElement("label");
+appleNewEndLabel.className = "apple-end-label";
+appleNewEndLabel.innerHTML = '끝 <input type="time" id="apple-new-end">';
+appleTargetRow.appendChild(appleNewEndLabel);
+const appleNewEnd = document.getElementById("apple-new-end");
+
+function updateAppleEndVisibility() {
+  appleNewEndLabel.classList.toggle("hidden", appleTargetSelect.value === "planner");
+}
+appleTargetSelect.addEventListener("change", updateAppleEndVisibility);
+
+const fillAppleTargetOptionsBeforeEnd = fillAppleTargetOptions;
+fillAppleTargetOptions = function () {
+  fillAppleTargetOptionsBeforeEnd();
+  updateAppleEndVisibility();
+};
+
+// ➕ 아이폰 캘린더에 넣기 (이제 끝나는 시간도 같이 보내요)
+createAppleEvent = async function (date, time, title) {
+  const endTime = time ? appleNewEnd.value : "";
+  const calendar = (appleCalendars || []).find(function (c) { return c.url === appleTargetSelect.value; });
+  const calendarName = calendar ? calendar.name : "아이폰";
+  setApplePanelStatus("🍎 아이폰 '" + calendarName + "' 캘린더에 저장하는 중...");
+
+  try {
+    await callIcloud({ action: "create", calendarUrl: appleTargetSelect.value, date: date, time: time, endTime: endTime, title: title });
+    let when = "";
+    if (time) when = endTime ? " (" + time + " ~ " + endTime + ")" : " (끝나는 시간을 비워서 1시간짜리로 넣었어요)";
+    setApplePanelStatus("✅ 아이폰 '" + calendarName + "' 캘린더에 저장했어요." + when);
+    appleNewEnd.value = "";
+    await loadAppleEvents(true);
+  } catch (error) {
+    setApplePanelStatus("⚠️ 저장하지 못했어요: " + error.message, true);
+    dayEventTitle.value = title;   // 다시 시도할 수 있게 쓴 내용 돌려놓기
+    dayEventTime.value = time;
+  }
+};
+
+// 아이폰 일정에 원래 정보(raw)를 붙여 두기 (고칠 때 필요해요)
+const getAppleEventsOnBeforeEdit = getAppleEventsOn;
+getAppleEventsOn = function (dateKey) {
+  return getAppleEventsOnBeforeEdit(dateKey).map(function (ev) {
+    ev.raw = appleCache.events.find(function (r) { return "apple:" + r.id === ev.id; }) || null;
+    return ev;
+  });
+};
+
+// 날짜 사이가 며칠인지
+function daysBetween(fromKey, toKey) {
+  const a = fromKey.split("-").map(Number);
+  const b = toKey.split("-").map(Number);
+  return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+}
+
+// 🏗️ 날짜 창에 "고치기 상자" 만들기 (평소엔 숨겨 둬요)
+const appleEditBox = document.createElement("div");
+appleEditBox.className = "apple-edit-box hidden";
+appleEditBox.innerHTML = `
+  <div class="apple-edit-head">✏️ 아이폰 일정 고치기 <small id="apple-edit-calendar"></small></div>
+  <input type="text" id="apple-edit-title" placeholder="제목" autocomplete="off">
+  <div class="apple-edit-row">
+    <input type="date" id="apple-edit-date">
+    <input type="time" id="apple-edit-start">
+    <span>~</span>
+    <input type="time" id="apple-edit-end">
+  </div>
+  <p class="apple-edit-hint">시작 시간을 비우면 하루 종일 일정이 돼요. 끝나는 시간을 비우면 1시간짜리가 돼요.</p>
+  <div class="apple-edit-actions">
+    <button type="button" id="apple-edit-cancel">취소</button>
+    <button type="button" id="apple-edit-save" class="primary">저장</button>
+  </div>
+`;
+appleTargetRow.parentNode.insertBefore(appleEditBox, appleTargetRow);
+
+const appleEditCalendar = document.getElementById("apple-edit-calendar");
+const appleEditTitle = document.getElementById("apple-edit-title");
+const appleEditDate = document.getElementById("apple-edit-date");
+const appleEditStart = document.getElementById("apple-edit-start");
+const appleEditEnd = document.getElementById("apple-edit-end");
+const appleEditSave = document.getElementById("apple-edit-save");
+
+let appleEditing = null;   // 지금 고치고 있는 아이폰 일정 (원래 정보)
+
+function openAppleEdit(raw) {
+  appleEditing = raw;
+  appleEditCalendar.textContent = "· " + raw.calendarName;
+  appleEditTitle.value = raw.title;
+  appleEditDate.value = raw.date;
+  appleEditStart.value = raw.time || "";
+  appleEditEnd.value = raw.time && raw.endDate === raw.date ? raw.endTime || "" : "";
+  appleEditBox.classList.remove("hidden");
+  setApplePanelStatus("");
+  appleEditTitle.focus();
+  appleEditBox.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function closeAppleEdit() {
+  appleEditing = null;
+  appleEditBox.classList.add("hidden");
+}
+
+document.getElementById("apple-edit-cancel").addEventListener("click", closeAppleEdit);
+
+// 💾 고친 내용 저장
+appleEditSave.addEventListener("click", async function () {
+  if (!appleEditing) return;
+  const raw = appleEditing;
+  const title = appleEditTitle.value.trim();
+  const date = appleEditDate.value;
+  const time = appleEditStart.value;
+  const endTime = time ? appleEditEnd.value : "";
+
+  if (!title) {
+    setApplePanelStatus("⚠️ 제목을 써 주세요.", true);
+    return;
+  }
+  if (!date) {
+    setApplePanelStatus("⚠️ 날짜를 골라 주세요.", true);
+    return;
+  }
+
+  // 여러 날짜에 걸친 종일 일정은, 기간 길이를 그대로 유지해요
+  let endDate = "";
+  if (!time) {
+    const span = raw.allDay ? Math.max(0, daysBetween(raw.date, raw.endDate)) : 0;
+    const end = new Date(date + "T00:00:00");
+    end.setDate(end.getDate() + span);
+    endDate = getDateKey(end);
+  }
+
+  const ok = confirm("아이폰 캘린더의 '" + raw.title + "' 일정을 이렇게 바꿀까요?\n아이폰에서도 바뀌어요.");
+  if (!ok) return;
+
+  appleEditSave.disabled = true;
+  setApplePanelStatus("🍎 아이폰 캘린더의 일정을 고치는 중...");
+  try {
+    await callIcloud({ action: "update", href: raw.href, title: title, date: date, time: time, endTime: endTime, endDate: endDate });
+    closeAppleEdit();
+    setApplePanelStatus("✅ 아이폰 캘린더의 일정을 고쳤어요." + (date !== raw.date ? " (" + formatDateKorean(date) + "로 옮겼어요)" : ""));
+    await loadAppleEvents(true);
+  } catch (error) {
+    setApplePanelStatus("⚠️ 고치지 못했어요: " + error.message, true);
+  }
+  appleEditSave.disabled = false;
+});
+
+// 📅 날짜 창: 아이폰 일정에 "수정" 버튼 달기 (반복 일정은 빼고)
+const renderDayPanelBeforeAppleEdit = renderDayPanel;
+renderDayPanel = function () {
+  renderDayPanelBeforeAppleEdit();
+  if (!selectedDate) return;
+
+  const dayEvents = getEventsOn(selectedDate);
+  const rows = dayEventList.querySelectorAll("li:not(.empty)");
+  dayEvents.forEach(function (ev, i) {
+    if (!ev.apple || !rows[i] || ev.repeating || !ev.raw || !ev.href) return;
+    const editButton = document.createElement("button");
+    editButton.type = "button";
+    editButton.textContent = "수정";
+    editButton.className = "apple-edit-button";
+    editButton.addEventListener("click", function () {
+      openAppleEdit(ev.raw);
+    });
+    const deleteButton = rows[i].querySelector(".delete-button");
+    rows[i].insertBefore(editButton, deleteButton);
+  });
+};
+
+// 날짜 창을 새로 열면 고치기 상자는 닫아 두기
+const openDayPanelBeforeAppleEdit = openDayPanel;
+openDayPanel = function (key) {
+  closeAppleEdit();
+  appleNewEnd.value = "";
+  openDayPanelBeforeAppleEdit(key);
+};
+
+// 📂 처음 열 때
+updateAppleEndVisibility();

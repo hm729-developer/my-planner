@@ -1870,3 +1870,105 @@ nav .sync-status + .settings-button {
     font-size: 16px;
   }
 }
+/* ===== 아이폰 일정 수정 + 끝나는 시간 ===== */
+
+/* 새로 넣을 때 "끝" 시간 칸 */
+.apple-end-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.apple-end-label input {
+  padding: 6px 6px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+/* 고치기 상자 */
+.apple-edit-box {
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid #e0d0f5;
+  border-radius: 12px;
+  background-color: #fbf8ff;
+}
+
+.apple-edit-head {
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.apple-edit-head small {
+  font-weight: normal;
+  color: #888888;
+}
+
+.apple-edit-box input {
+  padding: 8px 10px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+#apple-edit-title {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.apple-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.apple-edit-hint {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  color: #999999;
+}
+
+.apple-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.apple-edit-actions button {
+  padding: 8px 14px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  background-color: white;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.apple-edit-actions button.primary {
+  border-color: #222222;
+  background-color: #222222;
+  color: white;
+}
+
+/* 날짜 창의 아이폰 일정 "수정" 버튼 */
+.apple-edit-button {
+  border: none;
+  background-color: transparent;
+  color: #999999;
+  font-size: 14px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.apple-edit-button:hover {
+  background-color: #eef3ff;
+  color: #1565c0;
+}
