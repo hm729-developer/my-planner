@@ -1822,3 +1822,51 @@ nav .sync-status + .settings-button {
   font-size: 12px;
   color: #888888;
 }
+/* ===== 3-4 아이폰 캘린더에 넣고 지우기 ===== */
+
+/* 날짜 창: "저장할 곳" 고르는 줄 */
+.apple-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 6px;
+  font-size: 13px;
+  color: #555555;
+}
+
+.apple-target-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid #dddddd;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  background-color: white;
+}
+
+/* 날짜 창: 저장 / 삭제 진행 안내 */
+.apple-panel-status {
+  min-height: 18px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #555555;
+}
+
+.apple-panel-status.error {
+  color: #d33333;
+}
+
+/* 반복 일정 표시 */
+.apple-repeat-tag {
+  flex: none;
+  font-size: 11px;
+  color: #999999;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .apple-target-row select {
+    font-size: 16px;
+  }
+}

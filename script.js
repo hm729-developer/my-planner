@@ -2586,3 +2586,237 @@ document.addEventListener("visibilitychange", function () {
 
 // 📂 처음 열 때: 보관해 둔 아이폰 일정으로 바로 그리기
 redrawAppleEverywhere();
+
+
+// ===== 21. 아이폰 캘린더에 일정 넣고 지우기 (3-4에서 맨 아래에 추가) =====
+//
+//  🛡️ 안전장치
+//   - 일정은 기본으로 "플래너에만" 저장해요. 아이폰 캘린더는 직접 골랐을 때만 저장돼요.
+//   - 아이폰 일정을 지울 때는 한 번 더 물어봐요.
+//   - 반복 일정은 플래너에서 지울 수 없어요. (모든 회차가 사라질 수 있어서)
+
+const APPLE_CALENDARS_KEY = "appleCalendarsCache";
+const APPLE_TARGET_KEY = "appleTargetCalendar";
+
+let appleCalendars = null;   // [{ url, name, color }]
+try {
+  appleCalendars = JSON.parse(localStorage.getItem(APPLE_CALENDARS_KEY));
+} catch (error) {
+  appleCalendars = null;
+}
+
+// 📚 아이폰 캘린더 목록 받아오기 (처음 한 번, 또는 새로고침할 때)
+async function loadAppleCalendars() {
+  if (!appleEnabled() || !currentUser || !navigator.onLine) return;
+  try {
+    const data = await callIcloud({ action: "calendars" });
+    appleCalendars = data.calendars || [];
+    localStorage.setItem(APPLE_CALENDARS_KEY, JSON.stringify(appleCalendars));
+    fillAppleTargetOptions();
+  } catch (error) {
+    // 목록을 못 받아와도 "플래너에만"은 계속 쓸 수 있어요
+  }
+}
+
+// 🏗️ 날짜 창의 일정 입력칸 위에 "저장할 곳" 고르는 칸 달기
+const appleTargetRow = document.createElement("div");
+appleTargetRow.className = "apple-target-row";
+appleTargetRow.innerHTML = '<span>저장할 곳</span><select id="apple-target-select"></select>';
+dayEventForm.parentNode.insertBefore(appleTargetRow, dayEventForm);
+const appleTargetSelect = document.getElementById("apple-target-select");
+
+const applePanelStatus = document.createElement("p");
+applePanelStatus.className = "apple-panel-status";
+dayEventForm.parentNode.insertBefore(applePanelStatus, dayEventForm.nextSibling);
+
+function setApplePanelStatus(text, isError) {
+  applePanelStatus.textContent = text;
+  applePanelStatus.classList.toggle("error", !!isError);
+}
+
+// 고를 수 있는 곳: 📅 플래너에만 + 🍎 내 아이폰 캘린더들
+function fillAppleTargetOptions() {
+  const remembered = localStorage.getItem(APPLE_TARGET_KEY) || "planner";
+  appleTargetSelect.innerHTML = "";
+
+  const plannerOption = document.createElement("option");
+  plannerOption.value = "planner";
+  plannerOption.textContent = "📅 플래너에만";
+  appleTargetSelect.appendChild(plannerOption);
+
+  if (appleEnabled() && appleCalendars) {
+    appleCalendars.forEach(function (calendar) {
+      const option = document.createElement("option");
+      option.value = calendar.url;
+      option.textContent = "🍎 아이폰 · " + calendar.name;
+      appleTargetSelect.appendChild(option);
+    });
+  }
+
+  const exists = Array.from(appleTargetSelect.options).some(function (o) { return o.value === remembered; });
+  appleTargetSelect.value = exists ? remembered : "planner";
+  appleTargetRow.classList.toggle("hidden", appleTargetSelect.options.length <= 1);
+}
+
+appleTargetSelect.addEventListener("change", function () {
+  localStorage.setItem(APPLE_TARGET_KEY, appleTargetSelect.value);
+});
+
+// ➕ 아이폰 캘린더에 일정 넣기
+async function createAppleEvent(date, time, title) {
+  const calendar = (appleCalendars || []).find(function (c) { return c.url === appleTargetSelect.value; });
+  const calendarName = calendar ? calendar.name : "아이폰";
+  setApplePanelStatus("🍎 아이폰 '" + calendarName + "' 캘린더에 저장하는 중...");
+
+  try {
+    await callIcloud({ action: "create", calendarUrl: appleTargetSelect.value, date: date, time: time, title: title });
+    setApplePanelStatus("✅ 아이폰 '" + calendarName + "' 캘린더에 저장했어요." + (time ? " (1시간짜리 일정이에요)" : ""));
+    await loadAppleEvents(true);   // 달력에 바로 보이게 다시 받아오기
+  } catch (error) {
+    setApplePanelStatus("⚠️ 저장하지 못했어요: " + error.message, true);
+    // 쓴 내용을 다시 칸에 돌려놓기 (다시 시도할 수 있게)
+    dayEventTitle.value = title;
+    dayEventTime.value = time;
+  }
+}
+
+// 🔗 연결하기: 날짜 창에서 일정을 추가할 때, "저장할 곳"이 아이폰이면 아이폰 캘린더로
+const addEventBeforeAppleWrite = addEvent;
+addEvent = function (date, time, title) {
+  if (selectedDate && appleTargetSelect.value !== "planner") {
+    createAppleEvent(date, time, title);
+    return;
+  }
+  addEventBeforeAppleWrite(date, time, title);
+};
+
+// 아이폰 일정에 "주소(href)"와 "반복인지" 정보 붙이기 (지울 때 필요해요)
+const getAppleEventsOnBeforeWrite = getAppleEventsOn;
+getAppleEventsOn = function (dateKey) {
+  return getAppleEventsOnBeforeWrite(dateKey).map(function (ev) {
+    const raw = appleCache.events.find(function (r) { return "apple:" + r.id === ev.id; });
+    ev.href = raw ? raw.href : "";
+    ev.repeating = raw ? !!raw.repeating : false;
+    ev.plainTitle = raw ? raw.title : ev.title;
+    return ev;
+  });
+};
+
+// 🗑️ 아이폰 일정 지우기
+async function deleteAppleEvent(ev) {
+  const ok = confirm("아이폰 캘린더에서 '" + ev.plainTitle + "' 일정을 지울까요?\n아이폰에서도 사라지고, 되돌릴 수 없어요.");
+  if (!ok) return;
+
+  setApplePanelStatus("🍎 아이폰 캘린더에서 지우는 중...");
+  try {
+    await callIcloud({ action: "delete", href: ev.href });
+    setApplePanelStatus("✅ 아이폰 캘린더에서 지웠어요.");
+    await loadAppleEvents(true);
+  } catch (error) {
+    setApplePanelStatus("⚠️ 지우지 못했어요: " + error.message, true);
+  }
+}
+
+// 📅 날짜 창: 아이폰 일정에 "삭제" 버튼 (반복 일정은 "반복" 표시만)
+const renderDayPanelBeforeAppleWrite = renderDayPanel;
+renderDayPanel = function () {
+  renderDayPanelBeforeAppleWrite();
+  if (!selectedDate) return;
+
+  const dayEvents = getEventsOn(selectedDate);
+  const rows = dayEventList.querySelectorAll("li:not(.empty)");
+  dayEvents.forEach(function (ev, i) {
+    if (!ev.apple || !rows[i]) return;
+
+    if (ev.repeating) {
+      const repeatTag = document.createElement("span");
+      repeatTag.className = "apple-repeat-tag";
+      repeatTag.textContent = "🔁 반복";
+      repeatTag.title = "반복 일정은 아이폰 캘린더 앱에서 지워 주세요";
+      rows[i].appendChild(repeatTag);
+    } else if (ev.href) {
+      const deleteButton = document.createElement("button");
+      deleteButton.type = "button";
+      deleteButton.textContent = "삭제";
+      deleteButton.className = "delete-button";
+      deleteButton.addEventListener("click", function () {
+        deleteAppleEvent(ev);
+      });
+      rows[i].appendChild(deleteButton);
+    }
+  });
+};
+
+// 날짜 창을 열 때마다 "저장할 곳" 목록 맞추기 (없으면 받아오기)
+const openDayPanelBeforeAppleWrite = openDayPanel;
+openDayPanel = function (key) {
+  setApplePanelStatus("");
+  fillAppleTargetOptions();
+  openDayPanelBeforeAppleWrite(key);
+  if (!appleCalendars) loadAppleCalendars();
+};
+
+// 🍎 새로고침을 누르면 캘린더 목록도 같이 새로
+appleRefreshButton.addEventListener("click", loadAppleCalendars);
+
+// 아이폰 일정 보여 주기를 끄면 "저장할 곳"도 플래너만
+appleShowToggle.addEventListener("change", function () {
+  fillAppleTargetOptions();
+  if (appleShowToggle.checked && !appleCalendars) loadAppleCalendars();
+});
+
+// 로그아웃하면 캘린더 목록도 이 기기에서 지우기
+const onUserChangedBeforeAppleWrite = onUserChanged;
+onUserChanged = async function (user) {
+  if (!user && syncedUserId) {
+    localStorage.removeItem(APPLE_CALENDARS_KEY);
+    localStorage.removeItem(APPLE_TARGET_KEY);
+  }
+  await onUserChangedBeforeAppleWrite(user);
+  if (user && !appleCalendars) loadAppleCalendars();
+};
+
+// 📂 처음 열 때
+fillAppleTargetOptions();
+
+
+// ===== 22. 3-4 보완: "저장할 곳"이 항상 보이고, 못 불러오면 이유 알려 주기 =====
+
+// "저장할 곳" 칸은 아이폰 일정 보여 주기가 켜져 있으면 항상 보여요
+const fillAppleTargetOptionsBeforeFix = fillAppleTargetOptions;
+fillAppleTargetOptions = function () {
+  fillAppleTargetOptionsBeforeFix();
+  appleTargetRow.classList.toggle("hidden", !appleEnabled());
+};
+
+// 아이폰 캘린더 목록을 받아오면서, 안 되면 날짜 창에 이유를 보여 줘요
+loadAppleCalendars = async function () {
+  if (!appleEnabled()) return;
+  if (!currentUser) {
+    setApplePanelStatus("로그인한 뒤에 아이폰 캘린더를 고를 수 있어요.");
+    return;
+  }
+  if (!navigator.onLine) {
+    setApplePanelStatus("인터넷이 연결되면 아이폰 캘린더를 고를 수 있어요.");
+    return;
+  }
+
+  setApplePanelStatus("🍎 아이폰 캘린더 목록을 불러오는 중...");
+  try {
+    const data = await callIcloud({ action: "calendars" });
+    appleCalendars = data.calendars || [];
+    localStorage.setItem(APPLE_CALENDARS_KEY, JSON.stringify(appleCalendars));
+    fillAppleTargetOptions();
+    setApplePanelStatus(appleCalendars.length > 0 ? "" : "⚠️ 일정을 넣을 수 있는 아이폰 캘린더를 찾지 못했어요.", appleCalendars.length === 0);
+  } catch (error) {
+    setApplePanelStatus("⚠️ 아이폰 캘린더 목록을 못 불러왔어요: " + error.message, true);
+  }
+};
+
+// 🍎 새로고침 버튼도 새 방식으로
+appleRefreshButton.addEventListener("click", function () {
+  if (selectedDate) loadAppleCalendars();
+});
+
+// 📂 지금 바로 한 번 맞추기
+fillAppleTargetOptions();
