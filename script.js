@@ -1740,3 +1740,166 @@ function refreshIfNewDay() {
 document.addEventListener("visibilitychange", refreshIfNewDay);   // 다른 탭에 갔다가 돌아왔을 때
 window.addEventListener("focus", refreshIfNewDay);                // 창을 다시 눌렀을 때
 setInterval(refreshIfNewDay, 60 * 1000);                          // 켜 둔 채로 있을 때도 1분마다 확인
+
+
+// ===== 15. 로그인 (2-4에서 맨 아래에 추가) =====
+
+// 🔑 2-3에서 메모한 값 두 개를 따옴표 "" 안에 붙여넣어 주세요
+const SUPABASE_URL = "https://dqtwbswxwzpdtfwwyvnm.supabase.co";
+const SUPABASE_KEY = "sb_publishable_dLswQIzQCMGLmx8uEJ7DmA_Lkz8wAot";
+
+let sbClient = null;      // Supabase와 대화하는 도구 (준비되면 채워져요)
+let currentUser = null;   // 지금 로그인한 사람 (없으면 null)
+
+// 🏗️ 로그인 화면 만들기 (처음엔 "불러오는 중"으로 앱을 가려 둬요)
+const loginScreen = document.createElement("div");
+loginScreen.className = "login-screen";
+loginScreen.innerHTML = `
+  <div class="login-card">
+    <div id="login-loading" class="login-loading">불러오는 중...</div>
+
+    <form id="login-form" class="hidden">
+      <h1>📅 나의 플래너</h1>
+      <p class="login-sub">로그인하고 시작해요</p>
+
+      <label for="login-email">이메일</label>
+      <input id="login-email" type="email" autocomplete="username" required>
+
+      <label for="login-password">비밀번호</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+
+      <button type="submit" id="login-button">로그인</button>
+      <p id="login-message" class="login-message"></p>
+    </form>
+  </div>
+`;
+document.body.appendChild(loginScreen);
+
+const loginLoading = document.getElementById("login-loading");
+const loginForm = document.getElementById("login-form");
+const loginEmail = document.getElementById("login-email");
+const loginPassword = document.getElementById("login-password");
+const loginButton = document.getElementById("login-button");
+const loginMessage = document.getElementById("login-message");
+
+// 로그인 화면 보이기 / 숨기기
+function showLoginForm(message) {
+  loginScreen.classList.remove("hidden");
+  loginLoading.classList.add("hidden");
+  loginForm.classList.remove("hidden");
+  loginMessage.textContent = message || "";
+}
+
+function hideLoginScreen() {
+  loginScreen.classList.add("hidden");
+}
+
+// 문제가 생겼을 때 (로그인 화면에 안내 문구만 띄우기)
+function showLoginProblem(message) {
+  loginScreen.classList.remove("hidden");
+  loginForm.classList.add("hidden");
+  loginLoading.classList.remove("hidden");
+  loginLoading.textContent = message;
+}
+
+// 👤 로그인 상태가 바뀌면 화면 맞추기
+function applyUser(user) {
+  currentUser = user;
+  updateAccountSection();
+  if (user) {
+    hideLoginScreen();
+  } else {
+    showLoginForm();
+  }
+}
+
+// ⚙️ 설정 창에 "내 계정" 칸 추가 (로그인한 이메일 + 로그아웃 버튼)
+const accountSection = document.createElement("div");
+accountSection.className = "settings-section";
+accountSection.innerHTML = `
+  <h4>👤 내 계정</h4>
+  <p>로그인: <span id="account-email" class="account-email">-</span></p>
+  <div class="settings-buttons">
+    <button type="button" id="logout-button">로그아웃</button>
+  </div>
+`;
+const settingsBox = settingsPanel.querySelector(".modal-box");
+settingsBox.insertBefore(accountSection, settingsBox.querySelector(".settings-section"));
+
+function updateAccountSection() {
+  document.getElementById("account-email").textContent = currentUser ? currentUser.email : "-";
+}
+
+// 🚪 로그아웃
+document.getElementById("logout-button").addEventListener("click", async function () {
+  if (!sbClient) return;
+  await sbClient.auth.signOut();
+  closeSettings();
+});
+
+// 🔐 로그인 버튼
+loginForm.addEventListener("submit", async function (event) {
+  event.preventDefault();
+  if (!sbClient) return;
+
+  loginButton.disabled = true;
+  loginButton.textContent = "확인 중...";
+  loginMessage.textContent = "";
+
+  const result = await sbClient.auth.signInWithPassword({
+    email: loginEmail.value.trim(),
+    password: loginPassword.value
+  });
+
+  loginButton.disabled = false;
+  loginButton.textContent = "로그인";
+
+  if (result.error) {
+    const text = result.error.message || "";
+    if (text.includes("Invalid login credentials")) {
+      loginMessage.textContent = "이메일 또는 비밀번호가 맞지 않아요.";
+    } else if (text.includes("Email not confirmed")) {
+      loginMessage.textContent = "이메일 인증이 안 된 계정이에요. Supabase에서 계정을 다시 만들 때 'Auto Confirm User'를 체크해 주세요.";
+    } else {
+      loginMessage.textContent = "로그인하지 못했어요: " + text;
+    }
+    return;
+  }
+
+  loginPassword.value = "";
+  // 성공하면 아래 onAuthStateChange가 알아서 화면을 바꿔 줘요
+});
+
+// 🧱 Supabase 도구(라이브러리)를 인터넷에서 불러와서 준비하기
+//    (HTML을 고치지 않으려고, 여기서 직접 불러와요)
+function startSupabase() {
+  // URL이나 키를 아직 안 넣었으면 안내하기
+  if (SUPABASE_URL.includes("여기에") || SUPABASE_KEY.includes("여기에")) {
+    showLoginProblem("⚠️ script.js 맨 아래 '15. 로그인' 부분에 Project URL과 Publishable key를 넣어 주세요.");
+    return;
+  }
+
+  const libraryScript = document.createElement("script");
+  libraryScript.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+
+  libraryScript.onload = async function () {
+    sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    // 로그인 / 로그아웃이 일어날 때마다 화면 맞추기
+    sbClient.auth.onAuthStateChange(function (event, session) {
+      applyUser(session ? session.user : null);
+    });
+
+    // 이미 로그인한 적이 있으면 그대로 들어가기 (매번 로그인 안 해도 돼요)
+    const result = await sbClient.auth.getSession();
+    applyUser(result.data.session ? result.data.session.user : null);
+  };
+
+  libraryScript.onerror = function () {
+    showLoginProblem("⚠️ 로그인 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.");
+  };
+
+  document.head.appendChild(libraryScript);
+}
+
+startSupabase();
