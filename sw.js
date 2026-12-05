@@ -5,7 +5,7 @@
 // =====================================================
 
 // 앱을 크게 바꿨는데 예전 화면이 계속 나오면, 아래 숫자를 v2, v3 ... 으로 올려 주세요.
-const CACHE_NAME = "my-planner-v1";
+const CACHE_NAME = "my-planner-v2";
 
 // 보관할 앱 파일들
 const APP_FILES = [
@@ -29,7 +29,7 @@ const LIBRARY_FILES = [
 self.addEventListener("install", function (event) {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async function (cache) {
-      await cache.addAll(APP_FILES);
+      await cache.addAll(APP_FILES.map(function (file) { return new Request(file, { cache: "no-cache" }); }));
       // 도구 파일은 하나 실패해도 나머지는 계속
       for (const url of LIBRARY_FILES) {
         try {
@@ -67,9 +67,10 @@ self.addEventListener("fetch", function (event) {
   if (url.hostname.endsWith("supabase.co")) return;
 
   // 내 앱 파일: 인터넷 먼저 (최신 버전), 안 되면 보관함에서
+  //  cache: "no-cache" = 브라우저가 보관해 둔 파일 대신, 서버에 "바뀐 거 있어요?" 꼭 물어보기
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-cache" })
         .then(function (response) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then(function (cache) { cache.put(request, copy); });
