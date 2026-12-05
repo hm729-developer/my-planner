@@ -2307,3 +2307,282 @@ installSection.innerHTML = `
   </ol>
 `;
 settingsBox.insertBefore(installSection, settingsBox.querySelector("#settings-message"));
+
+
+// ===== 19. 아이폰 캘린더 연결 (3-2에서 맨 아래에 추가) =====
+
+const ICLOUD_FUNCTION = "icloud-calendar";   // Supabase에 만든 심부름꾼 이름
+
+// 🧑‍💼 심부름꾼에게 부탁하기 (성공하면 결과, 실패하면 이유를 알려 줘요)
+async function callIcloud(body) {
+  if (!sbClient || !currentUser) throw new Error("먼저 로그인해 주세요.");
+  if (!navigator.onLine) throw new Error("인터넷에 연결되어 있지 않아요.");
+
+  const result = await sbClient.functions.invoke(ICLOUD_FUNCTION, {
+    body: Object.assign({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }, body)
+  });
+
+  if (result.error) {
+    let message = result.error.message || "알 수 없는 문제";
+    try {
+      const detail = await result.error.context.json();   // 심부름꾼이 보낸 한국어 안내
+      if (detail && detail.error) message = detail.error;
+    } catch (error) {
+      // 안내를 못 읽으면 기본 문구 그대로
+    }
+    if (message.includes("Failed to send") || message.includes("404")) {
+      message = "심부름꾼을 찾지 못했어요. Supabase에서 이름이 '" + ICLOUD_FUNCTION + "'인지, 배포(Deploy)했는지 확인해 주세요.";
+    }
+    throw new Error(message);
+  }
+  return result.data;
+}
+
+// ⚙️ 설정 창에 "아이폰 캘린더" 칸 추가
+const icloudSection = document.createElement("div");
+icloudSection.className = "settings-section";
+icloudSection.innerHTML = `
+  <h4>🍎 아이폰 캘린더</h4>
+  <p>Supabase 심부름꾼이 내 아이폰 캘린더에 잘 연결되는지 확인해요.</p>
+  <div class="settings-buttons">
+    <button type="button" id="icloud-test-button">연결 확인</button>
+  </div>
+  <div id="icloud-result" class="icloud-result"></div>
+`;
+settingsBox.insertBefore(icloudSection, accountSection.nextSibling);
+
+const icloudTestButton = document.getElementById("icloud-test-button");
+const icloudResult = document.getElementById("icloud-result");
+
+icloudTestButton.addEventListener("click", async function () {
+  icloudTestButton.disabled = true;
+  icloudTestButton.textContent = "확인 중...";
+  icloudResult.className = "icloud-result";
+  icloudResult.textContent = "아이폰 캘린더에 연결하는 중이에요. (몇 초 걸릴 수 있어요)";
+
+  try {
+    const data = await callIcloud({ action: "calendars" });
+    const calendars = data.calendars || [];
+
+    icloudResult.innerHTML = "";
+    const title = document.createElement("div");
+    title.textContent = "✅ 연결됐어요! 아이폰 캘린더 " + calendars.length + "개를 찾았어요.";
+    icloudResult.appendChild(title);
+
+    const list = document.createElement("ul");
+    list.className = "icloud-calendar-list";
+    calendars.forEach(function (calendar) {
+      const li = document.createElement("li");
+      const dot = document.createElement("span");
+      dot.className = "icloud-dot";
+      dot.style.backgroundColor = calendar.color;
+      li.appendChild(dot);
+      li.appendChild(document.createTextNode(calendar.name));
+      list.appendChild(li);
+    });
+    icloudResult.appendChild(list);
+  } catch (error) {
+    icloudResult.className = "icloud-result error";
+    icloudResult.textContent = "⚠️ " + error.message;
+  }
+
+  icloudTestButton.disabled = false;
+  icloudTestButton.textContent = "연결 확인";
+});
+
+
+// ===== 20. 아이폰 일정을 달력에 보여 주기 (3-3에서 맨 아래에 추가) =====
+//
+//  📦 이렇게 동작해요
+//   - 심부름꾼에게 "지난달 ~ 3달 뒤" 아이폰 일정을 받아와요.
+//   - 받아온 일정은 이 기기에만 잠깐 보관해요. (서버 장부에는 넣지 않아요)
+//   - 달력, 날짜 창, 투데이 화면에 🍎 표시와 함께 보여 줘요.
+
+const APPLE_CACHE_KEY = "appleEventsCache";
+const APPLE_SHOW_KEY = "showAppleEvents";
+const APPLE_REFRESH_GAP = 5 * 60 * 1000;   // 5분 안에는 다시 받지 않기
+
+let appleCache = null;      // { fetchedAt, events: [...] }
+let appleLoading = false;
+
+try {
+  appleCache = JSON.parse(localStorage.getItem(APPLE_CACHE_KEY));
+} catch (error) {
+  appleCache = null;
+}
+
+function appleEnabled() {
+  return localStorage.getItem(APPLE_SHOW_KEY) !== "off";
+}
+
+// 그 날짜에 걸쳐 있는 아이폰 일정 (여러 날짜에 걸친 일정도 포함)
+function getAppleEventsOn(dateKey) {
+  if (!appleEnabled() || !appleCache || !appleCache.events) return [];
+  return appleCache.events
+    .filter(function (ev) { return ev.date <= dateKey && dateKey <= ev.endDate; })
+    .map(function (ev) {
+      return {
+        id: "apple:" + ev.id,
+        apple: true,
+        date: dateKey,
+        time: ev.date === dateKey ? ev.time : "",   // 이어지는 날은 "종일"처럼
+        title: "🍎 " + ev.title,
+        calendarName: ev.calendarName,
+        calendarColor: ev.calendarColor
+      };
+    });
+}
+
+// 🔗 연결하기: "그 날짜의 일정" 목록에 아이폰 일정도 섞기
+//    (그래서 달력, 날짜 창, 투데이, 이번 주가 모두 자동으로 아이폰 일정을 보여 줘요)
+const getEventsOnBeforeApple = getEventsOn;
+getEventsOn = function (dateKey) {
+  return getEventsOnBeforeApple(dateKey)
+    .concat(getAppleEventsOn(dateKey))
+    .sort(function (a, b) { return a.time.localeCompare(b.time); });
+};
+
+// 🗑️ 아이폰 일정은 플래너에서 지울 수 없어요 (3-4에서 가능해져요)
+const deleteEventBeforeApple = deleteEvent;
+deleteEvent = function (id) {
+  if (String(id).startsWith("apple:")) return;
+  deleteEventBeforeApple(id);
+};
+
+// 🎨 달력 칸: 아이폰 일정에 캘린더 색 입히기
+const renderCalendarItemsBeforeApple = renderCalendarItems;
+renderCalendarItems = function () {
+  renderCalendarItemsBeforeApple();
+  if (!appleEnabled()) return;
+
+  Object.keys(calendarCells).forEach(function (key) {
+    const dayEvents = getEventsOn(key);
+    if (!dayEvents.some(function (ev) { return ev.apple; })) return;
+
+    // 칸 안의 앞쪽 표시들이 일정 순서와 같아요
+    const chips = calendarCells[key].querySelectorAll(".cal-chip.event");
+    dayEvents.forEach(function (ev, i) {
+      if (!ev.apple || !chips[i]) return;
+      chips[i].classList.add("apple");
+      chips[i].style.borderLeftColor = ev.calendarColor;
+      chips[i].title = ev.calendarName;
+    });
+  });
+};
+
+// 📅 날짜 창: 아이폰 일정에는 "삭제" 대신 캘린더 이름 표시
+const renderDayPanelBeforeApple = renderDayPanel;
+renderDayPanel = function () {
+  renderDayPanelBeforeApple();
+  if (!selectedDate) return;
+
+  const dayEvents = getEventsOn(selectedDate);
+  const rows = dayEventList.querySelectorAll("li:not(.empty)");
+  dayEvents.forEach(function (ev, i) {
+    if (!ev.apple || !rows[i]) return;
+    const deleteButton = rows[i].querySelector(".delete-button");
+    if (deleteButton) deleteButton.remove();
+    const tag = document.createElement("span");
+    tag.className = "apple-tag";
+    const dot = document.createElement("span");
+    dot.className = "icloud-dot";
+    dot.style.backgroundColor = ev.calendarColor;
+    tag.appendChild(dot);
+    tag.appendChild(document.createTextNode(ev.calendarName));
+    rows[i].appendChild(tag);
+  });
+};
+
+// 모든 화면에 아이폰 일정 다시 그리기
+function redrawAppleEverywhere() {
+  renderCalendarItems();
+  renderDayPanel();
+  renderToday();
+}
+
+// 📥 심부름꾼에게 아이폰 일정 받아오기
+async function loadAppleEvents(force) {
+  if (!appleEnabled() || !currentUser || !navigator.onLine || appleLoading) return;
+  if (!force && appleCache && Date.now() - appleCache.fetchedAt < APPLE_REFRESH_GAP) return;
+
+  appleLoading = true;
+  setAppleStatus("🍎 아이폰 일정 불러오는 중...");
+  appleRefreshButton.disabled = true;
+
+  // 받아올 기간: 지난달 1일 ~ 3달 뒤 마지막 날
+  const now = new Date();
+  const start = getDateKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  const end = getDateKey(new Date(now.getFullYear(), now.getMonth() + 4, 0));
+
+  try {
+    const data = await callIcloud({ action: "events", start: start, end: end });
+    appleCache = { fetchedAt: Date.now(), events: data.events || [] };
+    localStorage.setItem(APPLE_CACHE_KEY, JSON.stringify(appleCache));
+    setAppleStatus("🍎 " + appleCache.events.length + "개 · " + new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) + " 업데이트");
+    redrawAppleEverywhere();
+  } catch (error) {
+    setAppleStatus("⚠️ 아이폰 일정을 못 불러왔어요: " + error.message);
+  }
+
+  appleLoading = false;
+  appleRefreshButton.disabled = false;
+}
+
+// 🍎 달력 제목 옆에 "새로고침" 버튼 달기
+const appleRefreshButton = document.createElement("button");
+appleRefreshButton.type = "button";
+appleRefreshButton.className = "apple-refresh-button";
+appleRefreshButton.textContent = "🍎 새로고침";
+appleRefreshButton.title = "아이폰 일정 다시 불러오기";
+const calHeaderButtons = document.createElement("div");
+calHeaderButtons.className = "cal-header-buttons";
+calendarTodayButton.replaceWith(calHeaderButtons);
+calHeaderButtons.appendChild(appleRefreshButton);
+calHeaderButtons.appendChild(calendarTodayButton);
+appleRefreshButton.addEventListener("click", function () { loadAppleEvents(true); });
+
+// ⚙️ 설정 창의 "아이폰 캘린더" 칸에 스위치와 상태 추가
+const appleToggleLabel = document.createElement("label");
+appleToggleLabel.className = "apple-toggle";
+appleToggleLabel.innerHTML = '<input type="checkbox" id="apple-show-toggle"> 달력에 아이폰 일정 보여 주기';
+icloudSection.insertBefore(appleToggleLabel, icloudResult);
+
+const appleStatus = document.createElement("p");
+appleStatus.className = "apple-status";
+icloudSection.insertBefore(appleStatus, icloudResult);
+
+function setAppleStatus(text) {
+  appleStatus.textContent = text;
+}
+
+const appleShowToggle = document.getElementById("apple-show-toggle");
+appleShowToggle.checked = appleEnabled();
+appleRefreshButton.classList.toggle("hidden", !appleEnabled());
+appleShowToggle.addEventListener("change", function () {
+  localStorage.setItem(APPLE_SHOW_KEY, appleShowToggle.checked ? "on" : "off");
+  appleRefreshButton.classList.toggle("hidden", !appleShowToggle.checked);
+  redrawAppleEverywhere();
+  if (appleShowToggle.checked) loadAppleEvents(true);
+});
+
+if (appleCache && appleCache.events) {
+  setAppleStatus("🍎 " + appleCache.events.length + "개 · " + new Date(appleCache.fetchedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " 업데이트");
+}
+
+// 🔗 연결하기: 로그인하면 아이폰 일정 받아오기 / 로그아웃하면 이 기기에서 지우기
+const onUserChangedBeforeApple = onUserChanged;
+onUserChanged = async function (user) {
+  if (!user && syncedUserId) {
+    localStorage.removeItem(APPLE_CACHE_KEY);
+  }
+  await onUserChangedBeforeApple(user);
+  if (user) loadAppleEvents(false);
+};
+
+// 앱으로 돌아오면 (5분 넘었으면) 다시 받아오기
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "visible") loadAppleEvents(false);
+});
+
+// 📂 처음 열 때: 보관해 둔 아이폰 일정으로 바로 그리기
+redrawAppleEverywhere();

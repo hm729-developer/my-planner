@@ -1721,3 +1721,104 @@ nav .sync-status + .settings-button {
   color: #555555;
   line-height: 1.8;
 }
+/* ===== 3-2 아이폰 캘린더 연결 확인 ===== */
+.icloud-result {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #555555;
+  line-height: 1.6;
+}
+
+.icloud-result.error {
+  color: #d33333;
+}
+
+.icloud-calendar-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+
+.icloud-calendar-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 14px;
+}
+
+.icloud-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: none;
+}
+/* ===== 3-3 아이폰 일정 보여 주기 ===== */
+
+/* 달력 칸의 아이폰 일정 (색은 아이폰 캘린더 색을 따라가요) */
+.cal-chip.apple {
+  background-color: #f3f3f5;
+  border-left: 3px solid #8e8e93;
+  padding-left: 3px;
+}
+
+/* 달력 제목 줄의 🍎 새로고침 버튼 */
+.cal-header-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.apple-refresh-button {
+  padding: 6px 12px;
+  border: 1px solid #dddddd;
+  border-radius: 999px;
+  background-color: white;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.apple-refresh-button:hover {
+  background-color: #f0f0f0;
+}
+
+.apple-refresh-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 날짜 창의 아이폰 일정 표시 */
+.apple-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: #f1f1f1;
+  color: #555555;
+  white-space: nowrap;
+}
+
+/* 설정 창: 보여 주기 스위치 */
+.apple-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.apple-toggle input {
+  width: 18px;
+  height: 18px;
+}
+
+.apple-status {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #888888;
+}
